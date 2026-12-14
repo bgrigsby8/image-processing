@@ -224,14 +224,15 @@ def test_capture_fallback_picks_new_file_not_lexical_last():
 
 def test_capture_fallback_prefers_raw_on_first_store():
     # One exposure can land as RAW+JPEG mirrored to both slots; prefer the RAW
-    # on the first (fast) card.
+    # on the first (fast) card. (.NEF sorts after .JPG, so a plain lexical pick
+    # would return the JPEG.)
     new = [
-        "/store_00010001/DCIM/9Q0A0002.JPG",
-        "/store_00010001/DCIM/9Q0A0002.CR3",
-        "/store_00020001/DCIM/9Q0A0002.CR3",
+        "/store_00010001/DCIM/DSC_0002.JPG",
+        "/store_00010001/DCIM/DSC_0002.NEF",
+        "/store_00020001/DCIM/DSC_0002.NEF",
     ]
     session = _session_with_listings([[], new])
-    assert session.capture(settle=0.05) == "/store_00010001/DCIM/9Q0A0002.CR3"
+    assert session.capture(settle=0.05) == "/store_00010001/DCIM/DSC_0002.NEF"
 
 
 def test_capture_scans_during_the_settle_window_instead_of_waiting_it_out():
@@ -261,30 +262,37 @@ def test_capture_scans_as_soon_as_the_body_reports_capture_complete():
     assert time.monotonic() - start < ptp_module._SCAN_HEAD_START_SEC
 
 
-def test_capture_stops_scanning_speculatively_once_the_body_reports_the_event():
+def test_capture_stops_scanning_speculatively_once_the_body_reports_the_event(monkeypatch):
     # A scan before CAPTURE_COMPLETE never finds anything on such a body (the
     # file isn't visible until the write lands) and costs real USB bus time
     # contending with that write - measured at 0.29-0.95s per scan on an R5.
     # So after the first capture teaches us the body reports it, later captures
     # must wait for the event rather than poll the card.
+    #
+    # No head start: a body not known to report the event is scanned at the
+    # first quiet poll, so a timer scan ahead of the event shows in the count.
+    monkeypatch.setattr(ptp_module, "_SCAN_HEAD_START_SEC", 0.0)
     first = ["/store_00010001/DCIM/9Q0A0001.CR3"]
     second = first + ["/store_00010001/DCIM/9Q0A0002.CR3"]
     third = second + ["/store_00010001/DCIM/9Q0A0003.CR3"]
-    # snapshot, scan (capture 1), then snapshot, scan (capture 2)
-    session = _session_with_listings(
-        [first, second, second, third], cam_cls=_FakeCamCaptureComplete
-    )
-    scans = []
-    listing = session.list_image_files
-    session.list_image_files = lambda: (scans.append(1), listing())[1]
+    # snapshot, scan (capture 1)
+    session = _session_with_listings([first, second], cam_cls=_FakeCamCaptureComplete)
 
     assert session.capture(settle=30.0) == second[-1]
     assert session._reports_capture_complete
-    before = len(scans)
 
-    # Second capture: the event still drives it, and no timer scan precedes it.
+    # Second capture: the body is quiet for a few polls while it writes, and
+    # the new file is on the card only once it reports CAPTURE_COMPLETE.
+    quiet = [(gp.GP_EVENT_TIMEOUT, None)] * 3
+    session._cam.wait_for_event = lambda _timeout_ms: (
+        quiet.pop(0) if quiet else (gp.GP_EVENT_CAPTURE_COMPLETE, None)
+    )
+    scans = []
+    session.list_image_files = lambda: (scans.append(1), second if quiet else third)[1]
+
     assert session.capture(settle=30.0) == third[-1]
-    assert len(scans) - before == 2  # the pre-trigger snapshot and one real scan
+    assert not quiet                 # it waited the quiet polls out...
+    assert len(scans) == 2           # ...on the pre-trigger snapshot and one real scan
 
 
 def test_capture_survives_a_busy_rescan_instead_of_propagating_it():
@@ -307,11 +315,18 @@ def test_capture_survives_a_busy_rescan_instead_of_propagating_it():
     assert session.capture(settle=30.0) == new
 
 
-def test_capture_fallback_no_new_file_raises():
+def test_capture_fallback_no_new_file_raises(monkeypatch):
+    # Shrink the 5 s floor on the wait so giving up does not cost 5 s of real
+    # time; the card is still scanned (first at `settle`) before the deadline.
+    monkeypatch.setattr(ptp_module, "_CAPTURE_TIMEOUT_FLOOR_SEC", 1.0)
     files = ["/store_00010001/DCIM/9Q0A0001.CR3"]
     session = _session_with_listings([files])
+    scans = []
+    listing = session.list_image_files
+    session.list_image_files = lambda: (scans.append(1), listing())[1]
     with pytest.raises(RuntimeError, match="no new image"):
         session.capture(settle=0.05)
+    assert len(scans) >= 2  # the pre-trigger snapshot plus at least one real scan
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +450,7 @@ def test_trigger_returns_camera_path_without_download():
     out = resp["trigger"]
     assert out["path"] == "/store/DCIM/100CANON/IMG_0042.CR3"
     assert out["name"] == "IMG_0042.CR3"
-    assert isinstance(out["mime_type"], str)
+    assert out["mime_type"] == "application/octet-stream"  # RAW: opaque bytes
     assert "saved_to" not in out  # nothing was downloaded or written
     assert session.captures == 1
 

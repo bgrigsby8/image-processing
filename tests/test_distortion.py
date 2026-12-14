@@ -502,9 +502,12 @@ def test_fit_lateral_ca_recovers_coefficients_through_noise():
 def test_lateral_ca_max_shift_is_at_an_image_corner():
     calib = _calib()
     ca = LateralCA(r_norm=calib.r_norm, coeffs_r=CA_R, coeffs_b=CA_B)
-    corner = np.array([[W - 1.0, H - 1.0]])
-    expected = np.linalg.norm(lateral_ca_shift(CA_R, corner, calib.principal_point, calib.r_norm))
-    assert ca.max_shift_px("R", (W, H), calib.principal_point) >= expected - 1e-9
+    corners = np.array([[0.0, 0.0], [W - 1.0, 0.0], [0.0, H - 1.0], [W - 1.0, H - 1.0]])
+    shifts = np.linalg.norm(lateral_ca_shift(CA_R, corners, calib.principal_point, calib.r_norm), axis=1)
+    # The principal point is off-centre, so the four corners differ: it is the
+    # worst of them, no more and no less.
+    assert shifts.max() > shifts.min()
+    assert ca.max_shift_px("R", (W, H), calib.principal_point) == pytest.approx(shifts.max(), abs=1e-9)
     with pytest.raises(ValueError, match="R and B"):
         ca.coeffs("G")
 

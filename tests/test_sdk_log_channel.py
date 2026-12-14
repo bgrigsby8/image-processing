@@ -140,7 +140,9 @@ def test_module_logs_go_over_their_own_channel_not_the_parents():
         assert entry.logger_name == "rdk:component:camera/slc-test"
         assert entry.level == "INFO"
         assert entry.message.endswith("\thello world")
-        assert sender.stats["sent"] == 1
+        # Counted on the sender thread once the reply is back, which can be a
+        # moment after the server has the entry.
+        assert _wait_for(lambda: sender.stats["sent"] == 1)
         sdk_log_channel._close_shared()
 
 
@@ -216,12 +218,17 @@ def test_queue_is_capped_when_the_parent_stops_answering(monkeypatch):
     try:
         for i in range(50):
             sender.submit(LogEntry(message=str(i)))
-        assert _wait_for(lambda: sender._stub.calls == 2)
+        # The sender thread takes its first batch as soon as it wakes, which
+        # may be before the second entry is submitted: 1 or 2 go in flight.
+        assert _wait_for(lambda: sender._stub.calls >= 1)
+        assert sender._stub.calls <= 2
         assert len(sender._queue) <= 5
         # 50 submitted = at most 5 queued + 2 stuck in flight + the rest dropped.
         assert sender.stats["dropped"] >= 43
-        # The newest entries are the ones kept.
-        assert [e.message for e in sender._queue][-1] == "49"
+        # The newest entries are the ones kept: what is still queued is the
+        # unbroken tail of what was submitted.
+        kept = [e.message for e in sender._queue]
+        assert kept == [str(i) for i in range(50 - len(kept), 50)]
     finally:
         started = time.monotonic()
         sender.close(flush_s=0.2)

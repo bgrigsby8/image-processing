@@ -122,6 +122,9 @@ def _args(tmp_path, **over):
 def test_full_run_finds_peak_and_restores_focus(tmp_path, monkeypatch):
     monkeypatch.setattr(fs, "analyze_raw", _stub_analyze)
     cam = FakeCamera(str(tmp_path))
+    # Start away from the `compare` position (the sweep's last shot), so the
+    # final move can only be the restore.
+    cam.position = 58000
     sweeper = fs.Sweeper(_args(tmp_path))
     sweeper.cam = cam
     assert asyncio.run(sweeper.execute()) == 0
@@ -135,7 +138,7 @@ def test_full_run_finds_peak_and_restores_focus(tmp_path, monkeypatch):
     with open(os.path.join(tmp_path, "out", fs.MANIFEST)) as f:
         manifest = json.load(f)
     assert manifest["peak"]["best_position"] == pytest.approx(BEST, abs=150)
-    assert cam.moves[-1] == 59142          # focus put back where it was
+    assert cam.moves[-1] == 58000          # focus put back where it was
 
 
 def test_unreachable_raws_are_recorded_not_measured(tmp_path, monkeypatch):
@@ -152,6 +155,7 @@ def test_unreachable_raws_are_recorded_not_measured(tmp_path, monkeypatch):
     sweeper = fs.Sweeper(_args(tmp_path))
     sweeper.cam = cam
     assert asyncio.run(sweeper.execute()) == 0
+    assert len(sweeper.records) == 8       # every coarse position was still shot
     assert all(r["phase"] == "coarse" for r in sweeper.records)
     assert all("not reachable" in r["sharpness"]["error"] for r in sweeper.records)
 

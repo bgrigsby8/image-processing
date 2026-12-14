@@ -30,6 +30,9 @@ SWEEP = {"pattern": "11x8", "start": 53000, "stop": 65535, "repeat": 1, "compare
 
 def test_focus_sweep_runs_in_background_and_reports(cc, tmp_path):
     component, cam = cc
+    # Start away from the `compare` position (the sweep's last shot), so the
+    # final move can only be the restore.
+    cam.position = 58000
 
     async def run():
         started = (await component.do_command({"focus_sweep": SWEEP}))["focus_sweep"]
@@ -47,7 +50,7 @@ def test_focus_sweep_runs_in_background_and_reports(cc, tmp_path):
     assert "best focus" in status["report"]
     assert status["frames"] == len(status["rows"])
     assert {r["phase"] for r in status["rows"]} == {"coarse", "fine", "repeat", "compare"}
-    assert cam.moves[-1] == 59142   # focus restored
+    assert cam.moves[-1] == 58000   # focus restored
 
 
 def test_camera_guarded_while_sweep_runs_then_cancel_restores(cc):
@@ -87,6 +90,7 @@ def test_focus_sweep_that_cannot_capture_reports_failed(cc):
     status = asyncio.run(run())
     assert status["status"] == "failed"
     assert "3 frames in a row failed" in status["error"]
+    assert len(status["rows"]) == 3
     assert all("no file appeared" in r["error"] for r in status["rows"])
     assert cam.moves[-1] == 59142
 

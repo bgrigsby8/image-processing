@@ -1,8 +1,9 @@
-"""Tests for the color-correction math: CCM fitting, application, sampling.
+"""Tests for color correction: the calibration math (CCM fitting, application,
+patch sampling, chart orientation) and the ColorCorrection component's
+DoCommands (capture / develop / preview / calibrate_color / upload / delete).
 
-Only the Viam-decoupled pieces are exercised (ColorCorrector, PatchSampler,
-_fit_ccm, _order_corners, detect_colorchecker plumbing) — no viam-server, no
-camera hardware.
+No viam-server, no camera hardware, no cloud: the component is built directly
+and driven against fake source cameras and a fake upload stream.
 """
 
 import numpy as np
@@ -2204,8 +2205,6 @@ def test_upload_does_not_retry_a_timeout(tmp_path, monkeypatch):
 def test_retire_data_client_closes_the_old_channel_only_later(tmp_path):
     """Redialing for a retry must not cut off another upload still streaming
     on the shared channel: the old channel is closed after a delay."""
-    import asyncio
-
     cc = _component(_FakeSource(None), output_dir=str(tmp_path))
     cc._upload_file_timeout_s = 0.01
 
@@ -2228,9 +2227,8 @@ def test_retire_data_client_closes_the_old_channel_only_later(tmp_path):
         await asyncio.sleep(0)
         return old._channel.closed
 
-    # call_later uses timeout + 30 s; patch the loop clock by shrinking it.
-    import models.color_correction as cc_mod  # noqa: F401
-
+    # The close is scheduled with call_later(timeout + 30 s). Rather than wait
+    # that out, find the timer on the loop and fire it by hand.
     loop = asyncio.new_event_loop()
     try:
         assert loop.run_until_complete(run()) == 0

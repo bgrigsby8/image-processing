@@ -220,8 +220,10 @@ def test_queue_is_capped_when_the_parent_stops_answering(monkeypatch):
         assert len(sender._queue) <= 5
         # 50 submitted = at most 5 queued + 2 stuck in flight + the rest dropped.
         assert sender.stats["dropped"] >= 43
-        # The newest entries are the ones kept.
-        assert [e.message for e in sender._queue][-1] == "49"
+        # The newest entries are the ones kept: what is still queued is the
+        # unbroken tail of what was submitted.
+        kept = [e.message for e in sender._queue]
+        assert kept == [str(i) for i in range(50 - len(kept), 50)]
     finally:
         started = time.monotonic()
         sender.close(flush_s=0.2)

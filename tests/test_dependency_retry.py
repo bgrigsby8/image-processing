@@ -88,12 +88,16 @@ def test_repeated_different_loop_logs_error(caplog):
     assert "connection to viam-server is stuck" in caplog.text
 
 
-def test_relayed_different_loop_is_retried_once():
+def test_relayed_different_loop_is_retried_once(caplog):
     relayed = Exception("rpc error: code = Unknown desc = RuntimeError - <Lock> is bound to a different event loop")
     call = _Calls(relayed, relayed)
-    with pytest.raises(Exception):
-        _run(call)
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception):
+            _run(call)
     assert call.count == 2
+    # The stuck lock is the other module's, so this one must not be reported
+    # as needing a restart.
+    assert "connection to viam-server is stuck" not in caplog.text
 
 
 @pytest.mark.parametrize(

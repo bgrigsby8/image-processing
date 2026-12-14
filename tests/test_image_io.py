@@ -10,7 +10,6 @@ from PIL import Image
 
 from models.image_io import (
     EXPORT_FORMATS,
-    HIGHLIGHT_CLIP_LUMINANCE,
     SENSOR_FRAME_KWARGS,
     apply_orientation,
     crop_linear,
@@ -167,8 +166,9 @@ def test_sensor_light_stats_counts_clipping_speculars_post_trim():
     mean, highlights = sensor_light_stats(linear, "IMG_0042.CR3", 1.93)
     assert highlights == pytest.approx(0.02)
     assert mean < 0.02  # the speculars barely move the divided-out mean
-    # A grey pixel below the clip line is not a specular.
-    assert HIGHLIGHT_CLIP_LUMINANCE > 0.5
+    # A bright grey below the clip line is not a specular.
+    grey = np.full((10, 10, 3), 0.8, dtype=np.float32)
+    assert sensor_light_stats(grey, "IMG_0042.CR3", 1.93)[1] == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -204,11 +204,19 @@ def test_export_renditions_writes_all_formats(tmp_path):
     assert arr16.dtype == np.uint16
     assert np.allclose(arr16, round(0.5 * 65535), atol=130)  # within ~0.2%
 
-    # 16-bit PNG (written via cv2 in BGR) reads back uint16 and channel-symmetric.
+    # 16-bit PNG reads back uint16 at the same grey.
     import cv2
 
     png16 = cv2.imread(written["png16"], cv2.IMREAD_UNCHANGED)
     assert png16.dtype == np.uint16
+    assert np.allclose(png16, round(0.5 * 65535), atol=130)
+
+    # It is written via cv2, which wants BGR: a pure-red frame must land with
+    # red in the red channel (cv2 reads it back as B, G, R).
+    red = np.zeros((4, 4, 3), dtype=np.float32)
+    red[..., 0] = 1.0
+    red_path = export_renditions(red, str(tmp_path), "red", ["png16"])["png16"]
+    assert cv2.imread(red_path, cv2.IMREAD_UNCHANGED)[0, 0].tolist() == [0, 0, 65535]
 
 
 def test_export_renditions_rejects_unknown_format(tmp_path):
@@ -557,6 +565,17 @@ def test_sharpen_is_luminance_only_no_chroma_shift():
     img = np.repeat(np.stack([grey, grey, grey], -1)[None], 8, 0)
     out = apply_sharpen(img, "strong")
     assert np.allclose(out[..., 0], out[..., 1]) and np.allclose(out[..., 1], out[..., 2])
+
+    # A coloured edge whose channels step in different directions: the detail
+    # added is one luma signal, the same on R, G and B. (Sharpening each
+    # channel on its own would also keep the grey ramp above neutral.)
+    edge = np.empty((8, 16, 3), dtype=np.float32)
+    edge[:, :8] = (0.6, 0.3, 0.4)
+    edge[:, 8:] = (0.3, 0.5, 0.4)
+    added = apply_sharpen(edge, "strong") - edge
+    assert np.abs(added).max() > 0.01                      # the edge was sharpened
+    assert np.allclose(added[..., 0], added[..., 1], atol=1e-6)
+    assert np.allclose(added[..., 1], added[..., 2], atol=1e-6)
 
 
 def test_demosaic_algorithm_resolves_and_validates():

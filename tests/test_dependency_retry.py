@@ -95,8 +95,8 @@ def test_relayed_different_loop_is_retried_once(caplog):
         with pytest.raises(Exception):
             _run(call)
     assert call.count == 2
-    # The stuck lock is the other module's, so this one must not be reported
-    # as needing a restart.
+    # The other module's connection is the stuck one, not ours: no "restart
+    # this module" error.
     assert "connection to viam-server is stuck" not in caplog.text
 
 

@@ -286,9 +286,12 @@ component's name), `delete_after_upload` (override the config attribute).
 Authentication uses the `VIAM_API_KEY` /
 `VIAM_API_KEY_ID` that Viam injects into the module process — no credentials
 need configuring, but the machine must be cloud-connected. Returns
-`{"uploaded": [...paths], "count": N, "failed": [{"path", "error"}], "deleted":
-[...paths]}` — a failed file is reported but does not abort the others, and is
-never deleted locally.
+`{"uploaded": [...paths], "uploaded_ids": {path: binary data id}, "count": N,
+"failed": [{"path", "error"}], "deleted": [...paths]}` — a failed file is
+reported but does not abort the others, and is never deleted locally.
+`uploaded_ids` says where each uploaded file landed in Viam Data, for a caller
+that needs the cloud copy afterwards (for example to make a signed download
+link for it).
 
 ### Delete local files
 

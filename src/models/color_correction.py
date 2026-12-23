@@ -2344,6 +2344,9 @@ class ColorCorrection(Camera, EasyResource):
         A file whose upload fails with UNAVAILABLE or a reset stream is tried
         again (``UPLOAD_RETRY_BACKOFF_S``) before it is reported; each
         ``failed`` entry is ``{"path", "error", "attempts"}``.
+
+        ``uploaded_ids`` in the response maps each uploaded path to its Viam
+        binary data id.
         """
         raw_paths = opts.get("paths") or []
         if not raw_paths:
@@ -2374,6 +2377,10 @@ class ColorCorrection(Camera, EasyResource):
         data_client = await self._get_data_client()
 
         uploaded: List[str] = []
+        # Where each file landed in Viam Data: {path: binary data id}. A
+        # caller needs the id to do anything further with the cloud copy,
+        # such as making a signed download link for it.
+        uploaded_ids: Dict[str, str] = {}
         failed: List[Dict[str, Any]] = []
         max_attempts = len(UPLOAD_RETRY_BACKOFF_S) + 1
         for i, path in enumerate(paths):
@@ -2394,7 +2401,7 @@ class ColorCorrection(Camera, EasyResource):
                     t_upload = time.perf_counter()
                     try:
                         # Each try gets its own per-file deadline.
-                        await asyncio.wait_for(
+                        binary_data_id = await asyncio.wait_for(
                             self._file_upload_chunked(
                                 data_client,
                                 path,
@@ -2427,6 +2434,8 @@ class ColorCorrection(Camera, EasyResource):
                     + (f" on try {attempt}/{max_attempts}" if attempt > 1 else "")
                 )
                 uploaded.append(path)
+                if binary_data_id:
+                    uploaded_ids[path] = str(binary_data_id)
             except asyncio.TimeoutError:
                 # File kept for retry — a per-file deadline means one stalled
                 # transfer can't wedge the whole submit.
@@ -2466,6 +2475,7 @@ class ColorCorrection(Camera, EasyResource):
         )
         return {
             "uploaded": uploaded,
+            "uploaded_ids": uploaded_ids,
             "count": len(uploaded),
             "failed": failed,
             "deleted": deleted,

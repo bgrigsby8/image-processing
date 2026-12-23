@@ -877,7 +877,7 @@ def _uploader_component(tmp_path, monkeypatch, fail_paths=()):
         cc._uploaded_names.append((path, kwargs.get("file_name")))
         if path in fail_paths:
             raise RuntimeError("simulated upload failure")
-        return "fake-binary-id"
+        return f"fake-binary-id-{os.path.basename(path)}"
 
     monkeypatch.setattr(cc, "_get_data_client", fake_get_data_client)
     monkeypatch.setattr(ColorCorrection, "_file_upload_chunked",
@@ -894,6 +894,18 @@ def test_upload_keeps_files_by_default(tmp_path, monkeypatch):
     assert out["uploaded"] == [str(path)]
     assert out["deleted"] == []
     assert path.exists()
+
+
+def test_upload_reports_where_each_file_went_in_viam(tmp_path, monkeypatch):
+    """A caller that wants the cloud copy afterwards (a signed download link)
+    needs each file's binary data id - and only for files that uploaded."""
+    good, bad = tmp_path / "a.ARW", tmp_path / "b.ARW"
+    good.write_bytes(b"raw")
+    bad.write_bytes(b"raw")
+    cc = _uploader_component(tmp_path, monkeypatch, fail_paths={str(bad)})
+
+    out = asyncio.run(cc._upload({"paths": [str(good), str(bad)]}))
+    assert out["uploaded_ids"] == {str(good): "fake-binary-id-a.ARW"}
 
 
 def test_upload_name_replaces_stem_without_collision(tmp_path, monkeypatch):
